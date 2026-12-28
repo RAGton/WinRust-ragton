@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <!-- o artefato do GitHub e um ZIP com o WinRust.exe na raiz; o SignPath assina o PE que esta dentro -->
+  <zip-file>
+    <pe-file path="WinRust.exe">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
