@@ -62,8 +62,9 @@ Exit codes: `0` signed and trustworthy, `1` missing, tampered or from another si
 2. In SignPath, create the organization and the project, add the predefined **GitHub.com** trusted
    build system and link it to the project, and install the [SignPath GitHub App](https://github.com/apps/signpath)
    on the repository.
-3. Create a signing policy (`release-signing`) and an artifact configuration that signs the installer
-   (`<zip-file>` root, one `<pe-file>` entry for `WinRust.exe` with `<authenticode-sign/>`).
+3. Create a signing policy (`release-signing`) and an artifact configuration that signs the installer:
+   `scripts/signpath/artifact-configuration.xml` (`<zip-file>` root, one `<pe-file>` entry for
+   `WinRust.exe` with `<authenticode-sign/>`).
 4. Create an API token with submitter permission and add it as the repository secret
    `SIGNPATH_API_TOKEN`.
 5. Add the repository variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
