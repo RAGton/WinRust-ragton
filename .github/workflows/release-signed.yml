@@ -1,0 +1,167 @@
+# Release assinado: constroi o instalador, assina com o SignPath Foundation (certificado
+# gratuito para open source), confere a assinatura com scripts/verify-signature.ps1 e so
+# publica o que passou na verificacao.
+#
+# A assinatura so liga quando o repositorio tem as credenciais do SignPath. Sem elas o
+# workflow ainda roda, mas o portao no fim impede a publicacao de um release sem assinatura:
+# binario sem Authenticode e manifesto sem assinatura nao servem ao auto-updater.
+# O portao nao tem override: um release sem assinatura e pior do que nenhum release.
+#
+# A cadeia de confianca esta documentada em CODE_SIGNING.md.
+name: release-signed
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: "Manda para o SignPath e espera a aprovacao de um mantenedor"
+        type: boolean
+        default: false
+      publish:
+        description: "Cria um release rascunho com o que foi assinado"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-sign-verify:
+    name: build, sign and verify
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - name: Disable Windows Defender real-time scanning
+        run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+          cache-all-crates: true
+      - name: Build all (plugins, payload, installer)
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
+      - name: Stage the installer under its release name
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory release -Force | Out-Null
+          Copy-Item target\release\plugin-launcher.exe release\WinRust.exe -Force
+      - name: Upload the unsigned installer for signing
+        id: unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != '' && (github.event_name == 'push' || inputs.sign)
+        uses: actions/upload-artifact@v4
+        with:
+          name: winrust-unsigned
+          path: release/WinRust.exe
+      - name: Sign with SignPath
+        id: signpath
+        if: vars.SIGNPATH_ORGANIZATION_ID != '' && (github.event_name == 'push' || inputs.sign)
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Take the signed installer
+        if: steps.signpath.outcome == 'success'
+        shell: pwsh
+        run: |
+          Copy-Item signed\WinRust.exe release\WinRust.exe -Force
+      - name: Verify the Authenticode signature
+        id: verifysig
+        if: steps.signpath.outcome == 'success'
+        shell: pwsh
+        env:
+          SIGNPATH_ROOT_THUMBPRINT: ${{ vars.SIGNPATH_ROOT_THUMBPRINT }}
+          SIGNPATH_PUBLISHER: ${{ vars.SIGNPATH_PUBLISHER }}
+        run: |
+          # a verificacao e o portao: se ela falhar, o job para aqui
+          $argv = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\verify-signature.ps1", "-Path", "release\WinRust.exe")
+          if ($env:SIGNPATH_ROOT_THUMBPRINT) { $argv += @("-TrustRoot", $env:SIGNPATH_ROOT_THUMBPRINT) }
+          if ($env:SIGNPATH_PUBLISHER) { $argv += @("-Publisher", $env:SIGNPATH_PUBLISHER) }
+          & pwsh @argv
+          if ($LASTEXITCODE -ne 0) { throw "a assinatura do instalador nao passou na verificacao (exit $LASTEXITCODE)" }
+      - name: Report the signature state when SignPath is not configured
+        if: steps.signpath.outcome != 'success'
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature release\WinRust.exe
+          Write-Host "sem assinatura Authenticode (o SignPath nao esta configurado neste repositorio): $($s.Status)"
+          Write-Host "binarios sem assinatura podem ser barrados por antivirus e pelo SmartScreen: ver CODE_SIGNING.md"
+      - name: Build the release manifest
+        shell: pwsh
+        env:
+          WINRUST_MANIFEST_SIGNING_KEY: ${{ secrets.WINRUST_MANIFEST_SIGNING_KEY }}
+        run: |
+          # o manifesto carrega o sha256 do binario: ele tem de ser gerado DEPOIS da assinatura
+          $toml = Get-Content Cargo.toml -Raw
+          if ($toml -notmatch '(?m)^version = "([^"]+)"') { throw "sem version em Cargo.toml" }
+          $ver = "v$($Matches[1])"
+          $argv = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\make-release-manifest.ps1", "-Exe", "release\WinRust.exe", "-OutDir", "release", "-Version", $ver)
+          $signer = "target\release\winrust-sign.exe"
+          if ($env:WINRUST_MANIFEST_SIGNING_KEY) {
+            if (-not (Test-Path $signer)) { cargo build --release -p winrust-sign; if ($LASTEXITCODE) { throw "winrust-sign build failed" } }
+            # sign-env so funciona com a chave que corresponde a update-key.pub: uma chave errada falha aqui
+            $argv += @("-Signer", $signer, "-PublicKey", "update-key.pub", "-KeyEnvVar", "WINRUST_MANIFEST_SIGNING_KEY")
+          }
+          & pwsh @argv
+          if ($LASTEXITCODE -ne 0) { throw "a geracao do manifesto falhou (exit $LASTEXITCODE)" }
+      - name: Gate the release
+        id: gate
+        shell: pwsh
+        env:
+          SIGNATURE_CHECK: ${{ steps.verifysig.outcome }}
+        run: |
+          # o manifesto tem de bater com o binario que vai junto no release
+          $manifest = Get-Content release\manifest.txt -Raw
+          $sha = (Get-FileHash release\WinRust.exe -Algorithm SHA256).Hash.ToLower()
+          if ($manifest -notmatch [regex]::Escape($sha)) { throw "o manifesto nao bate com o binario: $sha" }
+          $sig = Get-AuthenticodeSignature release\WinRust.exe
+          # quem decide sobre a assinatura e a etapa de verificacao: ela aceita tambem uma cadeia
+          # pinada por -TrustRoot, onde o status do PowerShell ainda nao e "Valid"
+          $signed = ($env:SIGNATURE_CHECK -eq "success")
+          $manifestSigned = Test-Path release\manifest.sig
+          "assinatura: verificacao=$($env:SIGNATURE_CHECK) (status $($sig.Status)) | manifesto assinado: $manifestSigned"
+          if ($signed -and $manifestSigned) {
+            "ready=true" >> $env:GITHUB_OUTPUT
+            Write-Host "pronto para publicar: binario assinado e manifesto assinado"
+            exit 0
+          }
+          throw "o release nao esta assinado: nada e publicado (sem override: a assinatura verificada e o manifesto assinado sao obrigatorios)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winrust-release
+          path: release/
+
+  publish:
+    name: publish (draft)
+    needs: build-sign-verify
+    if: needs.build-sign-verify.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || inputs.publish == true)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: winrust-release
+          path: release
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $files = @("release\WinRust.exe", "release\manifest.txt")
+          if (Test-Path "release\manifest.sig") { $files += "release\manifest.sig" }
+          gh release create $env:TAG @files --draft --title "WinRust $env:TAG" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "gh release create falhou (exit $LASTEXITCODE)" }

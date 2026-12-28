@@ -74,6 +74,10 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File scripts\build-all.ps1
       - name: Test localized WinTools shortcuts
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-wintools-links.ps1
+      - name: Self-check of the Authenticode signature verifier
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-verify-signature.ps1
+      - name: Self-check of the release manifest generator
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-make-release-manifest.ps1
       - name: Clippy and tests
         run: powershell -ExecutionPolicy Bypass -File scripts\check.ps1
       - uses: actions/upload-artifact@v4
