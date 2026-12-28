@@ -1,6 +1,7 @@
 //! `%APPDATA%\topbar-tiler.txt`: the settings ("on mode gap ratio ring"), then one line per tiled window with its place from
 //! before tiling ("hwnd pid show left top right bottom"), so a bar that was killed can still give the windows back. Pure.
-use super::layout::{Mode, Rect};
+use super::layout::Rect;
+use super::mode::Mode;
 
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Saved {
@@ -21,7 +22,7 @@ impl Default for Saved {
 }
 
 pub(crate) fn format(s: &Saved) -> String {
-    let mode = if s.mode == Mode::Master { "master" } else { "dwindle" };
+    let mode = s.mode.name();
     let mut out = format!("{} {mode} {} {} {}\n", s.on as u8, s.gap, s.ratio, s.ring as u8);
     for &(w, pid, show, [l, t, r, b]) in &s.wins {
         out += &format!("{w} {pid} {show} {l} {t} {r} {b}\n");
@@ -37,7 +38,7 @@ pub(crate) fn parse(text: &str) -> Saved {
     let d = Saved::default();
     Saved {
         on: head.first() == Some(&"1"),
-        mode: if head.get(1) == Some(&"master") { Mode::Master } else { d.mode },
+        mode: head.get(1).and_then(|m| Mode::from_name(m)).unwrap_or(d.mode),
         gap: number(2, d.gap).clamp(0, 64),
         ratio: number(3, d.ratio).clamp(20, 80),
         ring: head.get(4) != Some(&"0"),
@@ -65,5 +66,13 @@ mod tests {
         let s = parse("1 nonsense 999 x\n1 2 3\nbad line\n5 6 1 0 0 10 10");
         assert_eq!((s.on, s.mode, s.gap, s.ratio), (true, Mode::Dwindle, 64, 50));
         assert_eq!(s.wins, [(5, 6, 1, [0, 0, 10, 10])]);
+    }
+
+    #[test]
+    fn the_new_layouts_keep_their_name_in_the_file() {
+        for mode in [Mode::Grid, Mode::Columns, Mode::Monocle] {
+            let s = Saved { mode, ..Saved::default() };
+            assert_eq!(parse(&format(&s)).mode, mode, "{mode:?}");
+        }
     }
 }

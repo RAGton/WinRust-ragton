@@ -5,17 +5,22 @@ use super::*;
 
 mod actions;
 mod anim;
+mod grid;
+mod keys;
 mod layout;
+mod mode;
 mod places;
 mod ring;
 mod store;
 mod windows;
-use layout::{Dir, Mode, RATIO, Rect, holds, neighbor, refused, resized};
+use layout::{Dir, RATIO, Rect, holds, neighbor, refused, resized};
+use mode::Mode;
 use windows::*;
 use windows::give_back; // the taskbar has one of the same name
 use places::*;
 use actions::*;
 pub(crate) use actions::{adopt, dropped, follow, released, settle, under_pointer};
+pub(crate) use keys::{command, command_for, ACTIONS};
 pub(crate) use anim::{cancel, glide};
 pub(crate) use windows::{Aware, put};
 
@@ -24,18 +29,11 @@ static RING: AtomicBool = AtomicBool::new(true);
 /// One look, shortly after a window was first placed: some programs move themselves once more while starting.
 pub(crate) const SETTLE_TIMER: usize = 61;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Command {
     Toggle, Layout, Float, FocusLeft, FocusRight, FocusUp, FocusDown, MoveLeft, MoveRight, MoveUp, MoveDown,
-    GapMore, GapLess, Promote, Wider, Narrower,
+    GapMore, GapLess, Promote, Wider, Narrower, Monocle,
 }
-
-/// `Command` by its number, as the keyboard hook posts it.
-const COMMANDS: [Command; 16] = [
-    Command::Toggle, Command::Layout, Command::Float, Command::FocusLeft, Command::FocusRight, Command::FocusUp,
-    Command::FocusDown, Command::MoveLeft, Command::MoveRight, Command::MoveUp, Command::MoveDown, Command::GapMore,
-    Command::GapLess, Command::Promote, Command::Wider, Command::Narrower,
-];
 
 struct Win {
     w: HWND,
@@ -62,10 +60,12 @@ struct State {
     floating: Vec<(HWND, Option<Win>)>,
     /// The tile with the ring: the one last in front.
     framed: HWND,
+    /// The layout to go back to when the monocle is left.
+    last: Mode,
 }
 
 thread_local! {
-    static STATE: RefCell<State> = const { RefCell::new(State { mode: Mode::Dwindle, gap: 10, ratio: 50, order: Vec::new(), floating: Vec::new(), framed: null_mut(), shares: [0; 16] }) };
+    static STATE: RefCell<State> = const { RefCell::new(State { mode: Mode::Dwindle, gap: 10, ratio: 50, order: Vec::new(), floating: Vec::new(), framed: null_mut(), shares: [0; 16], last: Mode::Dwindle }) };
 }
 
 pub(crate) fn on() -> bool {
@@ -262,33 +262,3 @@ unsafe fn adjust(f: impl FnOnce(&mut State)) {
     relay();
 }
 
-pub(crate) unsafe fn command(c: usize) {
-    let Some(&c) = COMMANDS.get(c) else { return };
-    let _aware = Aware::new();
-    if !on() {
-        if matches!(c, Command::Toggle) {
-            ON.store(true, Relaxed);
-            save();
-            relay();
-        }
-        return;
-    }
-    match c {
-        Command::Toggle => stop(),
-        Command::Layout => adjust(|s| s.mode = if s.mode == Mode::Dwindle { Mode::Master } else { Mode::Dwindle }),
-        Command::Float => toggle_float(),
-        Command::FocusLeft => go(Dir::Left, false),
-        Command::FocusRight => go(Dir::Right, false),
-        Command::FocusUp => go(Dir::Up, false),
-        Command::FocusDown => go(Dir::Down, false),
-        Command::MoveLeft => go(Dir::Left, true),
-        Command::MoveRight => go(Dir::Right, true),
-        Command::MoveUp => go(Dir::Up, true),
-        Command::MoveDown => go(Dir::Down, true),
-        Command::GapMore => adjust(|s| s.gap = (s.gap + 4).min(64)),
-        Command::GapLess => adjust(|s| s.gap = (s.gap - 4).max(0)),
-        Command::Promote => promote(),
-        Command::Wider => adjust(|s| s.ratio = (s.ratio + 5).min(RATIO.1)),
-        Command::Narrower => adjust(|s| s.ratio = (s.ratio - 5).max(RATIO.0)),
-    }
-}

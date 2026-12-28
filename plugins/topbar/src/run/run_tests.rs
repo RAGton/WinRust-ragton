@@ -664,3 +664,24 @@ fn win_ctrl_t_and_third_party_win_chords_pass_through_without_explorer() {
     assert!(!is_win_mask_vk(VK_LWIN as u32, true));
     assert!(!is_win_mask_vk(VK_LWIN as u32, false));
 }
+
+#[test]
+fn the_tiler_keys_map_to_the_tiler_commands() {
+    use super::Action;
+    use crate::tiler::{command_for, Command as T, ACTIONS};
+    assert_eq!(command_for(Action::TilerToggle), Some(T::Toggle));
+    assert_eq!(command_for(Action::TilerLayout), Some(T::Layout));
+    assert_eq!(command_for(Action::TilerFloat), Some(T::Float));
+    assert_eq!(command_for(Action::TilerPromote), Some(T::Promote));
+    assert_eq!(command_for(Action::TilerWider), Some(T::Wider));
+    assert_eq!(command_for(Action::TilerNarrower), Some(T::Narrower));
+    // the new layout has a key of its own
+    assert_eq!(command_for(Action::TilerMonocle), Some(T::Monocle));
+    assert_eq!(command_for(Action::BarTile), None);
+    // every tiler action has a command of its own
+    let mut seen = std::collections::HashSet::new();
+    for &action in &ACTIONS {
+        let command = command_for(action).unwrap_or_else(|| panic!("{action:?} has no command"));
+        assert!(seen.insert(command as usize), "{action:?} has the same command twice");
+    }
+}

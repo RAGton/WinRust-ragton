@@ -51,16 +51,8 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
     // the tiler's keys: only its switch is taken while it is off, the others stay with Windows
     {
         use crate::tiler::Command as T;
-        let tiler_keys = [
-            (Action::TilerToggle, T::Toggle), (Action::TilerLayout, T::Layout), (Action::TilerFloat, T::Float),
-            (Action::TilerFocusLeft, T::FocusLeft), (Action::TilerFocusRight, T::FocusRight),
-            (Action::TilerFocusUp, T::FocusUp), (Action::TilerFocusDown, T::FocusDown),
-            (Action::TilerMoveLeft, T::MoveLeft), (Action::TilerMoveRight, T::MoveRight),
-            (Action::TilerMoveUp, T::MoveUp), (Action::TilerMoveDown, T::MoveDown),
-            (Action::TilerGapMore, T::GapMore), (Action::TilerGapLess, T::GapLess),
-            (Action::TilerPromote, T::Promote), (Action::TilerWider, T::Wider), (Action::TilerNarrower, T::Narrower),
-        ];
-        for (action, command) in tiler_keys {
+        for &action in &crate::tiler::ACTIONS {
+            let Some(command) = crate::tiler::command_for(action) else { continue };
             if (matches!(command, T::Toggle) || crate::tiler::on()) && is(action) {
                 if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                     eat_win();

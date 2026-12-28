@@ -2,14 +2,8 @@
 
 pub(crate) type Rect = [i32; 4];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum Mode {
-    /// The first window takes one side; the rest is halved again and again, cut across the longer side.
-    #[default]
-    Dwindle,
-    /// One big window, the rest stacked beside it (below it on a portrait screen).
-    Master,
-}
+use super::grid;
+use super::mode::Mode;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Dir { Left, Right, Up, Down }
@@ -23,7 +17,7 @@ fn cut(r: Rect, side_by_side: bool, (part, of): (i32, i32), gap: i32) -> (Rect, 
     if side_by_side { ([l, t, end, b], [next, t, rr, b]) } else { ([l, t, rr, end], [l, next, rr, b]) }
 }
 
-fn inset(r: Rect, gap: i32) -> Rect {
+pub(crate) fn inset(r: Rect, gap: i32) -> Rect {
     [r[0] + gap, r[1] + gap, r[2] - gap, r[3] - gap]
 }
 
@@ -31,10 +25,21 @@ fn wide(r: Rect) -> bool {
     r[2] - r[0] >= r[3] - r[1]
 }
 
+/// Where the windows go: the two layouts that split the room, and the ones that need no split at all.
+pub(crate) fn tile(mode: Mode, area: Rect, min: &[[i32; 2]], gap: i32, ratio: i32, shares: &Shares, cuts: &mut Vec<Cut>) -> Vec<Rect> {
+    match mode {
+        Mode::Dwindle | Mode::Master => tile_two(mode, area, min, gap, ratio, shares, cuts),
+        Mode::Grid => grid::grid(area, min.len(), gap),
+        Mode::Columns => grid::columns(area, min.len(), gap),
+        Mode::Monocle => grid::monocle(area, min.len(), gap),
+    }
+}
+
 /// One rectangle inside `area` for each entry of `min` (the smallest width and height that window takes, zeros when
 /// unknown), `gap` pixels from its edges and from each other. `ratio` is the first window's share in percent. A split
-/// moves to make room for a minimum when both sides can still have theirs.
-pub(crate) fn tile(mode: Mode, area: Rect, min: &[[i32; 2]], gap: i32, ratio: i32, shares: &Shares, cuts: &mut Vec<Cut>) -> Vec<Rect> {
+/// moves to make room for a minimum when both sides can still have theirs. Only the two layouts that split the room come
+/// here: the others need no split at all.
+pub(crate) fn tile_two(mode: Mode, area: Rect, min: &[[i32; 2]], gap: i32, ratio: i32, shares: &Shares, cuts: &mut Vec<Cut>) -> Vec<Rect> {
     let (n, rest) = (min.len(), inset(area, gap));
     let mut out = Vec::with_capacity(n);
     if n < 2 {
@@ -45,15 +50,14 @@ pub(crate) fn tile(mode: Mode, area: Rect, min: &[[i32; 2]], gap: i32, ratio: i3
     let (first_plan, others_plan) = cut(rest, beside, (ratio, 100), gap);
     let axis = if beside { 0 } else { 1 };
     let others_need = match mode {
-        Mode::Dwindle => need(others_plan, &min[1..], gap),
         Mode::Master => min[1..].iter().fold([0, 0], |a, m| [a[0].max(m[0]), a[1].max(m[1])]),
+        _ => need(others_plan, &min[1..], gap),
     };
     let (first, others) = make_room(rest, beside, (first_plan, others_plan), [min[0][axis], others_need[axis]], gap);
     cuts.push(Cut::new(0, rest, first, axis, gap));
     out.push(first);
     let mut node = 1;
     match mode {
-        Mode::Dwindle => halve(others_plan, others, &min[1..], gap, shares, &mut node, cuts, &mut out),
         Mode::Master => {
             let mut stack = others;
             for left in (2..n).rev() {
@@ -65,6 +69,7 @@ pub(crate) fn tile(mode: Mode, area: Rect, min: &[[i32; 2]], gap: i32, ratio: i3
             }
             out.push(stack);
         }
+        _ => halve(others_plan, others, &min[1..], gap, shares, &mut node, cuts, &mut out),
     }
     out
 }
@@ -184,6 +189,12 @@ pub(crate) fn resized(cuts: &[Cut], was: Rect, now: Rect) -> Vec<(usize, i32)> {
 
 /// The window to go to from `rects[from]`: the nearest one lying that way, those in the same row or column first.
 pub(crate) fn neighbor(rects: &[Rect], from: usize, dir: Dir) -> Option<usize> {
+    // Monocle: every window has the same place, so the order is the only way round
+    if rects.len() > 1 && rects.iter().all(|r| *r == rects[0]) {
+        let step = if matches!(dir, Dir::Left | Dir::Up) { -1 } else { 1 };
+        let n = rects.len() as i32;
+        return Some((from as i32 + step).rem_euclid(n) as usize);
+    }
     let centre = |r: &Rect| ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
     let a = rects.get(from)?;
     let (x, y) = centre(a);
@@ -215,7 +226,7 @@ mod tests {
 
     #[test]
     fn every_window_gets_a_place_inside_the_screen_and_none_overlap() {
-        for mode in [Mode::Dwindle, Mode::Master] {
+        for mode in [Mode::Dwindle, Mode::Master, Mode::Grid, Mode::Columns] {
             for area in [SCREEN, [-1080, 0, 0, 1920]] {
                 for n in 0..8 {
                     let v = tile(mode, area, &vec![[0, 0]; n], 8, 50, &[0; 16], &mut Vec::new());
@@ -305,5 +316,21 @@ mod tests {
         assert_eq!(neighbor(&v, 2, Dir::Left), Some(0));
         assert_eq!(neighbor(&v, 0, Dir::Left), None);
         assert_eq!(neighbor(&v, 1, Dir::Up), None);
+    }
+
+    #[test]
+    fn the_monocle_gives_every_window_the_same_place() {
+        let v = tile(Mode::Monocle, SCREEN, &[[0, 0]; 3], 8, 50, &[0; 16], &mut Vec::new());
+        assert_eq!(v.len(), 3);
+        assert!(v.windows(2).all(|w| w[0] == w[1]), "{v:?}");
+        assert_eq!(v[0], [8, 8, 1912, 1072]);
+    }
+
+    #[test]
+    fn the_monocle_cycles_through_the_windows_in_order() {
+        let v = vec![[0, 0, 100, 100]; 3];
+        assert_eq!(neighbor(&v, 0, Dir::Right), Some(1));
+        assert_eq!(neighbor(&v, 2, Dir::Right), Some(0));
+        assert_eq!(neighbor(&v, 0, Dir::Left), Some(2));
     }
 }
