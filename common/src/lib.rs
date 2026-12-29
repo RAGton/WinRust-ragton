@@ -60,11 +60,13 @@ pub mod quiet;
 #[cfg(feature = "radios")]
 pub mod radios;
 pub mod reg;
+pub mod repo;
 pub mod content;
 pub mod extract;
 pub mod scrollbar;
 pub mod search;
 pub mod settings;
+pub mod signed;
 pub mod shell_block;
 pub mod shortcuts;
 pub mod startmenu;

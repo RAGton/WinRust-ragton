@@ -366,7 +366,8 @@ permissions = ["network"]
     fn repo_index_lines_are_well_formed() {
         let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../store");
         let text = std::fs::read_to_string(d.join("index.txt")).unwrap();
-        let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count();
+        assert_eq!(text.lines().next().map(str::trim), Some(crate::signed::STORE_INDEX_TAG), "store/index.txt must start with the tag");
+        let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && *l != crate::signed::STORE_INDEX_TAG).count();
         let entries = parse_index(&text);
         assert_eq!(entries.len(), lines, "store/index.txt has a malformed line");
         for e in &entries {

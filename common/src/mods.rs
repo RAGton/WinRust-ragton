@@ -62,18 +62,37 @@ pub fn combo(s: &str) -> Option<(u32, u32)> {
 // ---------- the store ----------
 
 /// Where the store reads the catalog and the mod files: the repository's `mods/` folder on main.
-pub const STORE: &str = "https://raw.githubusercontent.com/HuhDept/WinRust/main/mods/";
-pub const HOWTO: &str = "https://github.com/HuhDept/WinRust/blob/main/mods/README.md";
+pub const STORE: &str = crate::repo::MODS_STORE;
+pub const HOWTO: &str = crate::repo::MODS_HOWTO;
 
 /// Where the app store reads its index: the repository's `store/` folder on main.
-pub const STORE_APPS: &str = "https://raw.githubusercontent.com/HuhDept/WinRust/main/store/";
+pub const STORE_APPS: &str = crate::repo::STORE_APPS;
 
 /// Remote deny list for the store (blocked commit/hash pairs).
-pub const DENY_LIST: &str = "https://raw.githubusercontent.com/HuhDept/WinRust/main/store/deny.txt";
+pub const DENY_LIST: &str = crate::repo::STORE_DENY_LIST;
 
-/// The app store's index (approved projects), downloaded on demand.
-pub fn store_apps_catalog() -> Option<Vec<crate::store::IndexEntry>> {
-    fetch(&format!("{STORE_APPS}index.txt")).map(|t| crate::store::parse_index(&t))
+/// Fetches a signed list and checks its signature. The text is None when the list cannot be trusted: an
+/// unsigned list is never used.
+fn fetch_signed(base: &str, list: &str, sig: &str, tag: &str) -> (crate::signed::State, Option<String>) {
+    let Some(text) = fetch(&format!("{base}{list}")) else { return (crate::signed::State::Missing, None) };
+    let Some(sig) = fetch(&format!("{base}{sig}")) else { return (crate::signed::State::Missing, None) };
+    match crate::signed::signed_text(text.as_bytes(), &sig, tag) {
+        Some(t) => (crate::signed::State::Verified, Some(t)),
+        None => (crate::signed::State::Invalid, None),
+    }
+}
+
+/// The app store's index (approved projects) and the state of its signature. The list is empty when the signed
+/// index could not be trusted: the index is what says which code may be installed, so it is never read unsigned.
+pub fn store_apps_catalog() -> (crate::signed::State, Vec<crate::store::IndexEntry>) {
+    let (state, text) = fetch_signed(STORE_APPS, crate::signed::STORE_INDEX, crate::signed::STORE_INDEX_SIG, crate::signed::STORE_INDEX_TAG);
+    (state, text.map(|t| crate::store::parse_index(&t)).unwrap_or_default())
+}
+
+/// The list of reviewed mods and the state of its signature: the (sha256, file) pairs of the checked mods.
+pub fn verified_mods() -> (crate::signed::State, Vec<(String, String)>) {
+    let (state, text) = fetch_signed(STORE, crate::signed::MODS_LIST, crate::signed::MODS_LIST_SIG, crate::signed::MODS_LIST_TAG);
+    (state, text.map(|t| crate::signed::signed_pairs(&t)).unwrap_or_default())
 }
 
 /// One line of `mods/index.txt`: `file.txt | Name | What it does | Author` (author optional).
@@ -120,8 +139,11 @@ pub fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
     o.status.success().then_some(o.stdout)
 }
 
-pub fn catalog() -> Option<Vec<Entry>> {
-    fetch(&format!("{STORE}index.txt")).map(|t| parse_index(&t))
+/// The mod catalog and the state of its signature. The list is empty when the signed catalog could not be
+/// trusted: the catalog is what the store shows, so it is never read unsigned.
+pub fn catalog() -> (crate::signed::State, Vec<Entry>) {
+    let (state, text) = fetch_signed(STORE, crate::signed::MODS_INDEX, crate::signed::MODS_INDEX_SIG, crate::signed::MODS_INDEX_TAG);
+    (state, text.map(|t| parse_index(&t)).unwrap_or_default())
 }
 
 /// The mod files in `folder` the catalog `known` does not list (added by hand, #808), as store rows named after the file.
@@ -240,13 +262,32 @@ mod tests {
     fn repo_catalog_matches_files() {
         let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../mods");
         let idx = parse_index(&std::fs::read_to_string(d.join("index.txt")).unwrap());
-        let mut files: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| (n.ends_with(".txt") || n.ends_with(".rhai")) && n != "index.txt" && n != "verified.txt").collect();
+        let mut files: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| (n.ends_with(".txt") || n.ends_with(".rhai")) && n != "index.txt" && !n.starts_with("verified")).collect();
         files.sort();
         let mut listed: Vec<String> = idx.iter().map(|e| e.file.clone()).collect();
         listed.sort();
         assert_eq!(files, listed, "mods/index.txt must list exactly the mod files");
         for f in files.iter().filter(|f| f.ends_with(".txt")) {
             assert!(!parse(&std::fs::read_to_string(d.join(f)).unwrap()).is_empty(), "{f} has no hotkey / command / startup line");
+        }
+    }
+
+    /// The published lists must carry a signature of the content key: a list whose signature does not verify is
+    /// never used. Before the rollout the key is not in the repository yet, and then nothing may be trusted.
+    #[test]
+    fn the_published_lists_are_signed_with_the_content_key() {
+        if crate::signed::CONTENT_KEY.is_empty() {
+            return; // the rollout has not happened yet: fail closed (nothing is trusted)
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for (list, sig, tag) in [
+            ("mods/verified.v2.txt", "mods/verified.v2.sig", crate::signed::MODS_LIST_TAG),
+            ("mods/index.txt", "mods/index.sig", crate::signed::MODS_INDEX_TAG),
+            ("store/index.txt", "store/index.sig", crate::signed::STORE_INDEX_TAG),
+        ] {
+            let text = std::fs::read(root.join(list)).unwrap_or_default();
+            let sig = std::fs::read_to_string(root.join(sig)).unwrap_or_default();
+            assert!(crate::signed::signed_text(&text, &sig, tag).is_some(), "{list}: the signature must match the content key");
         }
     }
 

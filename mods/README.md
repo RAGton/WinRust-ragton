@@ -145,4 +145,4 @@ After reviewing a mod (and its every later change):
 powershell -ExecutionPolicy Bypass -File scripts\sign-mods.ps1 name.rhai
 ```
 
-It writes the file's SHA-256 into `verified.txt` and signs the list into `verified.sig` with the project key (the same key as the update manifests). Commit both with the mod. Files in this folder keep LF line ends (`.gitattributes`), so the hash matches what GitHub serves.
+It writes the file's SHA-256 into `verified.v2.txt` and signs the list into `verified.v2.sig` with the content key. The content key is not the release key: the release key signs the update manifests and must not be able to mark a mod as reviewed. Commit both with the mod. Files in this folder keep LF line ends (`.gitattributes`), so the hash matches what GitHub serves.

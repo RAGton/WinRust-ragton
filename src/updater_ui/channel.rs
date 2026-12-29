@@ -2,6 +2,7 @@
 use super::layout::*;
 use crate::*;
 use i18n::dev_updates::{enable_dev_spec, is_valid_commit_sha, stable_restore_spec};
+use i18n::repo::{COMMIT_URL_PREFIX, RUN_URL_PREFIX};
 use i18n::dialog::{BTN_PRIMARY, BTN_SECONDARY, ask};
 use i18n::install::{UpdateChannel, installed_dev_build, update_channel};
 use std::sync::{Arc, Mutex};
@@ -13,8 +14,8 @@ pub(super) use header::{header_ver_box, set_header_ver_box};
 
 pub(super) fn is_allowed_url(url: &str) -> bool {
     url == "https://git-scm.com/download/win"
-        || url.strip_prefix("https://github.com/HuhDept/WinRust/commit/").is_some_and(is_valid_commit_sha)
-        || url.strip_prefix("https://github.com/HuhDept/WinRust/actions/runs/").is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
+        || url.strip_prefix(COMMIT_URL_PREFIX).is_some_and(is_valid_commit_sha)
+        || url.strip_prefix(RUN_URL_PREFIX).is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub(super) fn open_allowed_url(url: &str) {

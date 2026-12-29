@@ -67,7 +67,7 @@ jobs:
         run: python -X utf8 scripts/check-adr-lines.py ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--warn-only' }}
       - name: Build all (plugins, payload, installer)
         env:
-          WINRUST_DEV_BUILD: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'HuhDept/WinRust') && '1' || '0' }}
+          WINRUST_DEV_BUILD: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'RAGton/WinRust-ragton') && '1' || '0' }}
           WINRUST_DEV_SHA: ${{ github.sha }}
           WINRUST_DEV_RUN_ID: ${{ github.run_id }}
           WINRUST_DEV_RUN_NUMBER: ${{ github.run_number }}
@@ -89,7 +89,7 @@ jobs:
   publish-dev:
     name: publish-dev
     needs: [build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'HuhDept/WinRust'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'RAGton/WinRust-ragton'
     runs-on: windows-latest
     environment: dev-channel
     concurrency:

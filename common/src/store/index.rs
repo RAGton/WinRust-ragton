@@ -42,7 +42,8 @@ pub fn parse_index(text: &str) -> Vec<IndexEntry> {
 
 /// Write the index file.
 pub fn write_index(entries: &[IndexEntry]) -> String {
-    let mut s = String::from("# file | commit | sha256 | name | category | author | repo\n");
+    // The tag first: the file is signed over its exact bytes, and the signature says what the file is.
+    let mut s = format!("{}\n# file | commit | sha256 | name | category | author | repo\n", crate::signed::STORE_INDEX_TAG);
     for e in entries {
         let _ = writeln!(
             s,

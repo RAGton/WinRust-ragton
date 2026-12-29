@@ -232,7 +232,9 @@ unsafe fn load(h: HWND) {
     InvalidateRect(h, null(), 0);
     let hw = h as isize;
     std::thread::spawn(move || {
-        let l = winrust_common::mods::store_apps_catalog();
+        // The index says which code may be installed: it is read only when its signature is good.
+        let (state, entries) = winrust_common::mods::store_apps_catalog();
+        let l = state.is_verified().then_some(entries);
         unsafe { PostMessageW(hw as HWND, WM_APPS_DATA, 0, Box::into_raw(Box::new(l)) as isize) };
     });
 }
@@ -256,7 +258,7 @@ unsafe fn click(h: HWND, hit: Option<Hit>) {
             let version = winrust_common::install::installed_version().unwrap_or_else(|| "unknown".to_string());
             let body = store::issue_tool_body("Bug", "", &version, winrust_common::windows_build(), None);
             let title = t!("Проблема из магазина приложений WinRust", "Issue from WinRust app store", ar: "مشكلة من متجر تطبيقات WinRust", ja: "WinRust アプリストアからの報告", pt: "Problema da loja de apps da WinRust", zh: "来自 WinRust 应用商店的问题", cs: "Problém z obchodu s aplikacemi WinRust", es: "Problema de la tienda de apps de WinRust", de: "Problem aus dem WinRust App-Store", fr: "Problème depuis la boutique d’applications WinRust", tr: "WinRust uygulama mağazasından sorun", tw: "來自 WinRust 應用程式商店的問題", ko: "WinRust 앱 스토어에서 보낸 문제", uk: "Проблема з магазину застосунків WinRust", pl: "Zgłoszenie ze sklepu z aplikacjami WinRust");
-            let url = store::issue_url("HuhDept/WinRust", title, &body);
+            let url = store::issue_url(winrust_common::repo::REPO, title, &body);
             let _ = store::open_in_browser(&url);
         }
         _ => {}

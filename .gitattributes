@@ -1,2 +1,12 @@
 # The mod store signs the exact bytes GitHub serves: no line-ending conversion in mods/
 mods/** -text
+
+# The app store's index is signed the same way: its bytes must not change.
+store/** -text
+
+# The content key's bytes are what the build reads: no line-ending conversion.
+content-key.pub -text
+
+# The release and developer keys are read byte for byte by the signer and the verifier.
+update-key.pub -text
+dev-update-key.pub -text

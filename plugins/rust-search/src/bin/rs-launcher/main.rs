@@ -21,8 +21,6 @@ mod run;
 mod quick;
 #[path = "../../script.rs"]
 mod script;
-#[path = "../../signed.rs"]
-mod signed;
 #[path = "../../store_win.rs"]
 mod store_win;
 #[path = "../../store_scroll.rs"]

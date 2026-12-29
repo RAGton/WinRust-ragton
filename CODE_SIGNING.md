@@ -1,14 +1,16 @@
 # Code signing
 
-**Status:** WinRust releases are **not code-signed yet**, so Windows SmartScreen may warn about them
-and antivirus software may flag the binaries. We intend to apply to the SignPath Foundation. If
-accepted, this applies to signed releases:
+**Status:** releases of this fork are **not code-signed with Authenticode**, so Windows SmartScreen may warn
+about them and antivirus software may flag the binaries. This fork has no SignPath credentials, so the
+Authenticode layer is optional here; the layer the auto-updater checks (the signed release manifest) is
+mandatory. Upstream intends to apply to the SignPath Foundation. If accepted, this applies to signed releases:
 
 > Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)
 
 ## What a signed release is
 
-Two independent layers. A release only counts as signed when both are present:
+Two independent layers. The manifest layer is mandatory in every release; the Authenticode layer is optional
+in this fork (see *Status* above) but present in upstream releases:
 
 | Layer | Signs | What it proves | What it does not prove |
 |---|---|---|---|
@@ -31,7 +33,8 @@ and ignores Authenticode entirely (`src/update/manifest.rs`, `src/update/mod.rs`
 7. `scripts/make-release-manifest.ps1` writes `manifest.txt` from the **final** bytes (the hash of an
    unsigned binary does not match a signed one, so the manifest has to be generated after signing) and
    signs it with the ed25519 key.
-8. Only then is the release created, as a draft, for a human to review.
+8. Only then is the release created and published (not a draft): the auto-updater reads
+`{base}/latest/download/manifest.txt`, and `/releases/latest` ignores drafts.
 
 ## Checking a release yourself
 
@@ -74,10 +77,11 @@ Exit codes: `0` signed and trustworthy, `1` missing, tampered or from another si
 6. Push a `v*` tag. The approver gets a request in SignPath; after the approval the workflow
    continues on its own.
 
-Until these exist, the workflow still builds and verifies, but the gate at the end refuses to
-publish. A release needs both a verified Authenticode signature and a signed manifest; the gate
-has no override, because a release without a signature is worse than no release at all: the
-auto-updater would refuse it and the antivirus may flag it.
+Until these exist, the workflow still builds and verifies, but the gate at the end refuses to publish a
+release **without a signed manifest**: the manifest is what the auto-updater checks, and a release the
+auto-updater refuses is worse than no release at all. The gate has no override. The Authenticode step is
+skipped when SignPath is not configured, and the release is published without it (antivirus and SmartScreen
+may flag the binary).
 
 ## The manifest key
 
@@ -96,6 +100,13 @@ For a fork there are two honest options:
 - own the key: generate a new pair, replace `update-key.pub` and keep the private half private. The
   installer then trusts only the fork's own releases, which is what a fork that publishes its own
   releases wants.
+
+**This fork owns its key.** `update-key.pub` is the public half of a pair whose private half lives only in
+`%USERPROFILE%\.winrust\update-signing.key` on the release machine; the CI receives it as the
+`WINRUST_MANIFEST_SIGNING_KEY` secret. The Developer Channel has its own separate key
+(`dev-update-key.pub`, private half in `%USERPROFILE%\.winrust\dev-update-signing.key`, secret
+`WINRUST_DEV_SIGNING_KEY` in the `dev-channel` environment). The community content has a third key
+(`content-key.pub`, see `docs/content-signing.md`). The three keys are never interchangeable.
 
 ## Why signing matters
 

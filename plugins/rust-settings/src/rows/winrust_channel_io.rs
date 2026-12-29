@@ -1,6 +1,7 @@
 //! Read-only Stable baseline lookup and allowlisted external link / folder launchers for Developer updates.
 use super::*;
 use winrust_common::dev_updates::is_valid_commit_sha;
+use winrust_common::repo::COMMIT_URL_PREFIX;
 use winrust_common::dialog::{BTN_CANCEL, DialogSpec, DialogTheme, ask_with_theme};
 use std::sync::{Mutex, atomic::{AtomicBool, Ordering}, mpsc};
 
@@ -141,7 +142,7 @@ pub(super) fn dev_action_rows(st: &super::winrust_channel::DevUiState, pending: 
 
 pub(super) fn is_allowed_external_url(url: &str) -> bool {
     url == GIT_DOWNLOAD_URL
-        || url.strip_prefix("https://github.com/HuhDept/WinRust/commit/").is_some_and(is_valid_commit_sha)
+        || url.strip_prefix(COMMIT_URL_PREFIX).is_some_and(is_valid_commit_sha)
 }
 
 pub(crate) fn open_dev_url(url: &str) {
@@ -207,8 +208,9 @@ mod tests {
     #[test]
     fn external_url_allowlist_permits_only_commit_and_git_download() {
         assert!(is_allowed_external_url(super::GIT_DOWNLOAD_URL));
-        assert!(is_allowed_external_url("https://github.com/HuhDept/WinRust/commit/d1ccf226a3407f1a6f8c5e27cb175f7d9c777b5a"));
-        assert!(!is_allowed_external_url("https://github.com/HuhDept/WinRust/commit/bad"));
+        assert!(is_allowed_external_url("https://github.com/RAGton/WinRust-ragton/commit/d1ccf226a3407f1a6f8c5e27cb175f7d9c777b5a"));
+        assert!(!is_allowed_external_url("https://github.com/RAGton/WinRust-ragton/commit/bad"));
+        assert!(!is_allowed_external_url("https://github.com/HuhDept/WinRust/commit/d1ccf226a3407f1a6f8c5e27cb175f7d9c777b5a"));
         assert!(!is_allowed_external_url("https://evil.example/payload.exe"));
     }
 

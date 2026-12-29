@@ -1,26 +1,32 @@
 use crate::*;
 
 pub(crate) static CHECKED: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
+/// The state of the signed list of reviewed mods. An unverified list leaves every mod unchecked, as it always
+/// did; the install box now says so, so the silence does not read as "nothing here is reviewed".
+pub(crate) static CHECKED_STATE: std::sync::Mutex<winrust_common::signed::State> = std::sync::Mutex::new(winrust_common::signed::State::Missing);
 
 /// The store's catalog with each mod's "checked by a moderator" mark, downloaded at most every 10 minutes (each keystroke
-/// asks again). Worker threads only. A missing or wrongly signed verified list just leaves every mod unchecked.
+/// asks again). Worker threads only. The catalog and the list of reviewed mods are signed with the content key: a list
+/// that does not verify is not shown at all, and the reviewed list that does not verify leaves every mod unchecked.
 pub(crate) fn store_catalog() -> Option<Vec<(winrust_common::mods::Entry, bool)>> {
-    use winrust_common::mods;
-    static CACHE: std::sync::Mutex<Option<(Instant, Vec<mods::Entry>)>> = std::sync::Mutex::new(None);
-    let cached = CACHE.lock().unwrap().as_ref().filter(|(at, _)| at.elapsed().as_secs() < 600).map(|(_, l)| l.clone());
-    let list = match cached {
-        Some(l) => l,
+    use winrust_common::{mods, signed};
+    static CACHE: std::sync::Mutex<Option<(Instant, signed::State, Vec<mods::Entry>)>> = std::sync::Mutex::new(None);
+    let cached = CACHE.lock().unwrap().as_ref().filter(|(at, _, _)| at.elapsed().as_secs() < 600).map(|(_, st, l)| (*st, l.clone()));
+    let (state, list) = match cached {
+        Some((st, l)) => (st, l),
         None => {
-            let l = mods::catalog()?;
-            let signed = mods::fetch(&format!("{}verified.txt", mods::STORE))
-                .zip(mods::fetch(&format!("{}verified.sig", mods::STORE)))
-                .and_then(|(t, s)| signed::verified(t.as_bytes(), &s, signed::KEY))
-                .unwrap_or_default();
-            *CHECKED.lock().unwrap() = Some(signed.into_iter().map(|(h, f)| (f, h)).collect());
-            *CACHE.lock().unwrap() = Some((Instant::now(), l.clone()));
-            l
+            let (st, l) = mods::catalog();
+            let (vst, pairs) = mods::verified_mods();
+            *CHECKED_STATE.lock().unwrap() = vst;
+            *CHECKED.lock().unwrap() = Some(pairs.into_iter().map(|(h, f)| (f, h)).collect());
+            *CACHE.lock().unwrap() = Some((Instant::now(), st, l.clone()));
+            (st, l)
         }
     };
+    // An unverified catalog is not shown: the store says there is no connection and offers a retry.
+    if !state.is_verified() {
+        return None;
+    }
     let checked = CHECKED.lock().unwrap().clone().unwrap_or_default();
     let local = mods::local(&list); // mods put in the folder by hand: listed too, so they do not look uninstalled (#808)
     Some(list.into_iter().map(|e| { let ok = checked.contains_key(&e.file); (e, ok) }).chain(local.into_iter().map(|e| (e, false))).collect())
@@ -45,7 +51,7 @@ pub(crate) struct ModGot {
 /// Runs on the download worker thread so untrusted scripts are never compiled or evaluated on the UI thread.
 fn prepare_mod(file: &str, checked: bool, text: Option<String>) -> ModResult {
     let Some(text) = text else { return ModResult::DownloadFailed };
-    if checked && CHECKED.lock().unwrap().as_ref().and_then(|c| c.get(file).cloned()) != Some(signed::sha256_hex(text.as_bytes())) {
+    if checked && CHECKED.lock().unwrap().as_ref().and_then(|c| c.get(file).cloned()) != Some(winrust_common::signed::sha256_hex(text.as_bytes())) {
         return ModResult::Tampered;
     }
     let perms = if file.ends_with(".rhai") {
@@ -91,7 +97,14 @@ pub(crate) unsafe fn mod_got(h: HWND, got: ModGot) {
             Mod::Command { name, cmd } => format!("{} {name}  →  {cmd}", t!("команда:", "command:", ar: "الأمر:", ja: "コマンド:", pt: "comando:", zh: "命令：", es: "comando:", de: "Befehl:", fr: "commande :", tr: "komut:", tw: "命令：", uk: "команда:", pl: "polecenie:")),
             Mod::Startup { name, cmd } => format!("{} {name}  →  {cmd}", t!("при входе:", "at logon:", ar: "عند تسجيل الدخول:", ja: "ログオン時:", pt: "ao entrar:", zh: "登录时：", es: "al iniciar sesión:", de: "bei der Anmeldung:", fr: "à l’ouverture de session :", tr: "oturum açınca:", tw: "登入時：", uk: "під час входу:", pl: "przy logowaniu:")),
         }).collect();
-        tf!("Он запускает с вашими обычными правами:\n{}", "It runs, with your normal rights:\n{}", ar: "يعمل بحقوقك العادية:\n{}", ja: "通常の権限で次を実行します:\n{}", pt: "Ele executa, com seus direitos normais:\n{}", zh: "它会以你的普通权限运行：\n{}", es: "Ejecuta, con tus permisos normales:\n{}", de: "Wird mit Ihren normalen Rechten ausgeführt:\n{}", fr: "Il s’exécute avec vos droits habituels :\n{}", tr: "Normal kullanıcı izninle çalışır:\n{}", tw: "它將以您的一般權限執行：\n{}", uk: "Він запускає з вашими звичайними правами:\n{}", pl: "Uruchamia, z Twoimi zwykłymi uprawnieniami:\n{}", what.join("\n"))
+        tf!("Он запускает с вашими обычными правами:\n{}\n\nЭтот мод не в песочнице: он может запускать любые программы с вашими правами.", "It runs, with your normal rights:\n{}\n\nThis mod is not sandboxed: it can start any program with your rights.", ar: "يعمل بحقوقك العادية:\n{}\n\nهذا التعديل ليس في بيئة معزولة: يمكنه تشغيل أي برنامج بصلاحياتك.", ja: "通常の権限で次を実行します:\n{}\n\nこの MOD はサンドボックスではありません: あなたの権限で任意のプログラムを実行できます。", pt: "Ele executa, com seus direitos normais:\n{}\n\nEste mod não está em sandbox: pode iniciar qualquer programa com as suas permissões.", zh: "它会以你的普通权限运行：\n{}\n\n此模组不在沙盒中：它可以用你的权限启动任何程序。", cs: "Spouští se s vašimi běžnými právy:\n{}\n\nTento mod není v izolovaném prostředí: může spustit jakýkoli program s vašimi právy.", es: "Ejecuta, con tus permisos normales:\n{}\n\nEste mod no está en la zona aislada: puede iniciar cualquier programa con tus permisos.", de: "Wird mit Ihren normalen Rechten ausgeführt:\n{}\n\nDiese Mod ist nicht in der Sandbox: Sie kann mit Ihren Rechten jedes Programm starten.", fr: "Il s’exécute avec vos droits habituels :\n{}\n\nCe mod n’est pas en bac à sable : il peut lancer n’importe quel programme avec vos droits.", tr: "Normal kullanıcı izninle çalışır:\n{}\n\nBu mod sandbox’ta değil: haklarınızla herhangi bir program başlatabilir.", tw: "它將以您的一般權限執行：\n{}\n\n此模組不在沙盒中：它可以用你的權限啟動任何程式。", ko: "일반 권한으로 실행됩니다:\n{}\n\n이 모드는 샌드박스에 있지 않습니다: 사용자의 권한으로 모든 프로그램을 시작할 수 있습니다.", uk: "Він запускає з вашими звичайними правами:\n{}\n\nЦей мод не в пісочниці: він може запускати будь-які програми з вашими правами.", pl: "Uruchamia, z Twoimi zwykłymi uprawnieniami:\n{}\n\nTen mod nie działa w piaskownicy: może uruchomić dowolny program z Twoimi uprawnieniami.", what.join("\n"))
+    };
+    // The state of the signed list is said out loud. The mark was already gone when the list could not be verified;
+    // what is added is the reason, so it does not look like "nothing here is reviewed".
+    let body = if CHECKED_STATE.lock().unwrap().is_verified() {
+        body
+    } else {
+        format!("{body}\n\n{}", t!("Список проверенных модов не удалось проверить: все моды показаны как непроверенные.", "The list of checked mods could not be verified: every mod is shown as unchecked.", ar: "تعذّر التحقق من قائمة الإضافات المفحوصة: كل الإضافات معروضة كغير مفحوصة.", ja: "確認済み MOD の一覧を検証できませんでした: すべての MOD が未確認として表示されます。", pt: "Não foi possível verificar a lista de mods verificados: todos os mods aparecem como não verificados.", zh: "无法验证已审核模组列表：所有模组都显示为未审核。", cs: "Seznam ověřených modů nelze ověřit: všechny mody se zobrazují jako neověřené.", es: "No se pudo verificar la lista de mods revisados: todos los mods aparecen sin revisar.", de: "Die Liste der geprüften Mods konnte nicht verifiziert werden: Alle Mods werden als ungeprüft angezeigt.", fr: "La liste des mods vérifiés n’a pas pu être vérifiée : tous les mods apparaissent comme non vérifiés.", tr: "Onaylanmış mod listesi doğrulanamadı: tüm modlar onaylanmamış olarak gösteriliyor.", tw: "無法驗證已審核模組清單：所有模組都顯示為未審核。", ko: "검증된 모드 목록을 확인할 수 없습니다: 모든 모드가 검증되지 않은 것으로 표시됩니다.", uk: "Не вдалося перевірити список перевірених модів: усі моди показано як неперевірені.", pl: "Nie udało się zweryfikować listy sprawdzonych modów: wszystkie mody są pokazane jako niesprawdzone."))
     };
     let ask = tf!("Установить мод {file}?\n\n{mark}\n\n{body}", "Install the mod {file}?\n\n{mark}\n\n{body}", ar: "تثبيت الإضافة {file}؟\n\n{mark}\n\n{body}", ja: "MOD {file} をインストールしますか?\n\n{mark}\n\n{body}", pt: "Instalar o mod {file}?\n\n{mark}\n\n{body}", zh: "安装模组 {file}？\n\n{mark}\n\n{body}", es: "¿Instalar el mod {file}?\n\n{mark}\n\n{body}", de: "Mod {file} installieren?\n\n{mark}\n\n{body}", fr: "Installer le mod {file} ?\n\n{mark}\n\n{body}", tr: "{file} modu yüklensin mi?\n\n{mark}\n\n{body}", tw: "安裝模組 {file}？\n\n{mark}\n\n{body}", uk: "Установити мод {file}?\n\n{mark}\n\n{body}", pl: "Zainstalować moda {file}?\n\n{mark}\n\n{body}");
     if ask_box(h, &ask, MB_YESNO | if checked { MB_ICONQUESTION } else { MB_ICONWARNING }) != IDYES {

@@ -1,6 +1,6 @@
 # Developer Channel Signing Setup (Repository Owner)
 
-This guide explains the one-time configuration required for **signed, unattended** Developer Channel auto-updates in `HuhDept/WinRust`.
+This guide explains the one-time configuration required for **signed, unattended** Developer Channel auto-updates in `RAGton/WinRust-ragton`.
 
 Until these steps are completed, Developer Channel remains safe:
 - Discovery and update notifications continue to work.
@@ -34,7 +34,7 @@ In **GitHub → Settings → Environments**:
    - Name: `WINRUST_DEV_SIGNING_KEY`
    - Value: exact 64-character hex contents of `dev-update-signing.key` (no extra whitespace/newlines).
 
-Do **not** add `WINRUST_DEV_SIGNING_KEY` as a repository-wide secret. Scoping it to the `dev-channel` environment (plus `if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'HuhDept/WinRust'` in `.github/workflows/build.yml`) ensures PR workflows, forks, and untrusted build steps never see it.
+Do **not** add `WINRUST_DEV_SIGNING_KEY` as a repository-wide secret. Scoping it to the `dev-channel` environment (plus `if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'RAGton/WinRust-ragton'` in `.github/workflows/build.yml`) ensures PR workflows, forks, and untrusted build steps never see it.
 
 ## Step 3 — Verify Workflow Permissions & First Publish
 1. Confirm `.github/workflows/build.yml` keeps `permissions: contents: read` at the workflow level and grants `permissions: contents: write` **only** to the `publish-dev` job.

@@ -1,11 +1,14 @@
-# Release assinado: constroi o instalador, assina com o SignPath Foundation (certificado
-# gratuito para open source), confere a assinatura com scripts/verify-signature.ps1 e so
+# Release assinado: constroi o instalador, confere a assinatura com scripts/verify-signature.ps1 e so
 # publica o que passou na verificacao.
 #
-# A assinatura so liga quando o repositorio tem as credenciais do SignPath. Sem elas o
-# workflow ainda roda, mas o portao no fim impede a publicacao de um release sem assinatura:
-# binario sem Authenticode e manifesto sem assinatura nao servem ao auto-updater.
-# O portao nao tem override: um release sem assinatura e pior do que nenhum release.
+# Politica deste fork: o manifesto ed25519 assinado e OBRIGATORIO (e o que o auto-updater confere).
+# A assinatura Authenticode/SignPath e OPCIONAL: este fork nao tem credenciais do SignPath, e um
+# binario sem assinatura pode ser barrado por antivirus e pelo SmartScreen (documentado em CODE_SIGNING.md).
+# O portao nao tem override: um release sem manifesto assinado e pior do que nenhum release, porque
+# o auto-updater recusaria o pacote.
+#
+# O release e publicado (nao rascunho): o auto-updater busca {base}/latest/download/manifest.txt,
+# e /releases/latest ignora rascunhos.
 #
 # A cadeia de confianca esta documentada em CODE_SIGNING.md.
 name: release-signed
@@ -18,7 +21,7 @@ on:
         type: boolean
         default: false
       publish:
-        description: "Cria um release rascunho com o que foi assinado"
+        description: "Publica o release com o manifesto assinado"
         type: boolean
         default: false
   push:
@@ -127,24 +130,33 @@ jobs:
           $sha = (Get-FileHash release\WinRust.exe -Algorithm SHA256).Hash.ToLower()
           if ($manifest -notmatch [regex]::Escape($sha)) { throw "o manifesto nao bate com o binario: $sha" }
           $sig = Get-AuthenticodeSignature release\WinRust.exe
-          # quem decide sobre a assinatura e a etapa de verificacao: ela aceita tambem uma cadeia
-          # pinada por -TrustRoot, onde o status do PowerShell ainda nao e "Valid"
+          # quem decide sobre a assinatura Authenticode e a etapa de verificacao: ela aceita tambem
+          # uma cadeia pinada por -TrustRoot, onde o status do PowerShell ainda nao e "Valid"
           $signed = ($env:SIGNATURE_CHECK -eq "success")
-          $manifestSigned = Test-Path release\manifest.sig
+          # O manifesto assinado e obrigatorio: e o que o auto-updater confere.
+          if (-not (Test-Path release\manifest.sig)) { throw "o manifesto nao esta assinado: nada e publicado" }
+          # E a assinatura tem de ser a da chave publica do repositorio, nao apenas um arquivo qualquer.
+          $signer = "target\release\winrust-sign.exe"
+          if (-not (Test-Path $signer)) { cargo build --release -p winrust-sign; if ($LASTEXITCODE) { throw "winrust-sign build failed" } }
+          & $signer verify release\manifest.txt release\manifest.sig update-key.pub
+          if ($LASTEXITCODE -ne 0) { throw "a assinatura do manifesto nao confere com update-key.pub: nada e publicado" }
+          $manifestSigned = $true
           "assinatura: verificacao=$($env:SIGNATURE_CHECK) (status $($sig.Status)) | manifesto assinado: $manifestSigned"
-          if ($signed -and $manifestSigned) {
-            "ready=true" >> $env:GITHUB_OUTPUT
+          # A assinatura Authenticode e opcional neste fork: sem credenciais do SignPath os binarios
+          # sao publicados sem ela (podem ser barrados por antivirus e pelo SmartScreen).
+          if ($signed) {
             Write-Host "pronto para publicar: binario assinado e manifesto assinado"
-            exit 0
+          } else {
+            Write-Host "pronto para publicar: manifesto assinado; sem assinatura Authenticode (opcional neste fork)"
           }
-          throw "o release nao esta assinado: nada e publicado (sem override: a assinatura verificada e o manifesto assinado sao obrigatorios)"
+          "ready=true" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
           name: winrust-release
           path: release/
 
   publish:
-    name: publish (draft)
+    name: publish
     needs: build-sign-verify
     if: needs.build-sign-verify.outputs.ready == 'true' && startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || inputs.publish == true)
     runs-on: windows-latest
@@ -155,13 +167,14 @@ jobs:
         with:
           name: winrust-release
           path: release
-      - name: Create the draft release
+      - name: Create the published release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          $files = @("release\WinRust.exe", "release\manifest.txt")
-          if (Test-Path "release\manifest.sig") { $files += "release\manifest.sig" }
-          gh release create $env:TAG @files --draft --title "WinRust $env:TAG" --generate-notes
+          # publicado (nao rascunho): o auto-updater busca {base}/latest/download/manifest.txt,
+          # e /releases/latest ignora rascunhos. O manifesto e a assinatura vao sempre junto.
+          $files = @("release\WinRust.exe", "release\manifest.txt", "release\manifest.sig")
+          gh release create $env:TAG @files --title "WinRust $env:TAG" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw "gh release create falhou (exit $LASTEXITCODE)" }

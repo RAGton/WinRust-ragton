@@ -527,7 +527,6 @@ dependencies = [
 name = "rs"
 version = "0.1.0"
 dependencies = [
- "ed25519-dalek",
  "embed-resource",
  "rhai",
  "sha2 0.10.9",
@@ -1002,6 +1001,7 @@ dependencies = [
 name = "winrust-common"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "miniz_oxide",
  "quick-xml",
  "serde_json",
