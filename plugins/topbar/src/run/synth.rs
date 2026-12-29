@@ -48,15 +48,13 @@ fn init_synth() {
                 );
             }
             for cmd in rx {
-                let record = |ok: bool, is_probe: bool, suppress_on_fail: bool| {
-                    if !ok {
-                        SENDINPUT_BLOCKED.store(true, Relaxed);
-                        if suppress_on_fail { unsafe { note_suppress(false) }; }
-                    } else if !is_probe {
-                        SENDINPUT_BLOCKED.store(false, Relaxed);
-                    }
+                let record = |ok: bool, suppress_on_fail: bool| {
+                    // Qualquer injeção bem-sucedida - inclusive a sonda - prova que o SendInput
+                    // voltou a funcionar: o latch é limpo e as combinações Win+tecla recomeçam.
+                    let blocked = blocked_after_send(ok);
+                    if blocked && suppress_on_fail { unsafe { note_suppress(false) }; }
+                    SENDINPUT_BLOCKED.store(blocked, Relaxed);
                 };
-                let is_probe = matches!(cmd, SynthKey::Mask { tag: PROBE_TAG });
                 let chord_session = match cmd { SynthKey::ChordMask { session } => session, _ => 0 };
                 let is_recover = matches!(cmd, SynthKey::RecoverRelease { .. });
                 let suppress_on_fail = matches!(cmd, SynthKey::Release { .. } | SynthKey::ChordMask { .. });
@@ -66,13 +64,13 @@ fn init_synth() {
                         |t| {
                             let ok = tap_e8(t);
                             if ok && chord_session != 0 { WIN_MASKED_SESSION.store(chord_session, Relaxed); }
-                            record(ok, is_probe, suppress_on_fail);
+                            record(ok, suppress_on_fail);
                             ok
                         },
                         |vk, ext| {
                             if is_recover { return exec_recover_release(vk, ext); }
                             let ok = masked_release(vk, ext);
-                            record(ok, false, suppress_on_fail);
+                            record(ok, suppress_on_fail);
                             ok
                         },
                         |p| { PostMessageW(p.hwnd as HWND, p.msg, p.wp, p.lp); },
@@ -92,6 +90,19 @@ pub(super) fn send_synth(tx: Option<&std::sync::mpsc::SyncSender<SynthKey>>, blo
 
 pub(super) fn queue_mask(tag: usize) -> bool {
     send_synth(SYNTH.get().and_then(Option::as_ref), SENDINPUT_BLOCKED.load(Relaxed), SynthKey::Mask { tag })
+}
+
+/// A sonda do `SendInput`: ignora o latch (é justamente ela que testa se o envio voltou a
+/// funcionar) e, bem-sucedida, limpa o latch - sem isso o hook engolia a tecla Win para
+/// sempre e as combinações Win+tecla só voltavam com a barra reiniciada.
+pub(super) fn queue_probe() -> bool {
+    let tx = SYNTH.get().and_then(Option::as_ref);
+    tx.is_some_and(|tx| tx.try_send(SynthKey::Mask { tag: PROBE_TAG }).is_ok())
+}
+
+/// O latch do `SendInput` depois de uma injeção: só continua bloqueado se o envio falhou.
+pub(super) fn blocked_after_send(ok: bool) -> bool {
+    !ok
 }
 
 pub(super) fn queue_chord_mask(session: u64) -> bool {

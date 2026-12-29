@@ -1,8 +1,8 @@
 use super::desktops::{index_in, lock_pressed};
-use super::hook_match::{alt_down_after, alt_recovery_mask, stuck_alt, touchpad_search_tap};
+use super::hook_match::{alt_down_after, alt_recovery_mask, plan_win_down, stuck_alt, touchpad_search_tap};
 use super::synth::{
-    PostMsg, SynthKey, arm_suppress, dispatch_alt_up, is_remote_desktop_window, remote_win, run_synth_cmd,
-    should_probe_win, stuck_win, win_down_after,
+    PostMsg, SynthKey, arm_suppress, blocked_after_send, dispatch_alt_up, is_remote_desktop_window, remote_win,
+    run_synth_cmd, should_probe_win, stuck_win, win_down_after,
 };
 use std::sync::atomic::AtomicBool;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LMENU, VK_LWIN, VK_MENU, VK_RMENU, VK_RWIN};
@@ -122,6 +122,31 @@ fn probe_skips_auto_repeat_and_normal_desktop() {
     assert!(!should_probe_win(true, false, false, false));
     assert!(!should_probe_win(false, true, false, false));
     assert!(!should_probe_win(true, true, false, false));
+}
+
+#[test]
+fn a_blocked_send_probes_again_so_the_latch_can_clear() {
+    // Com o latch ativo a sonda é reenviada: é ela que descobre que o SendInput voltou a
+    // funcionar (e limpa o latch). Antes a sonda nunca ia com o latch, então a tecla Win
+    // ficava engolida até a barra ser reiniciada.
+    let plan = plan_win_down(false, true, false, false, true);
+    assert!(plan.probe, "a sonda volta a ser tentada com o latch ativo");
+    assert!(plan.swallow, "a tecla continua engolida enquanto a sonda não responde");
+
+    // sem latch, a sonda segue como antes e a tecla passa
+    let plan = plan_win_down(true, false, false, false, true);
+    assert!(plan.probe);
+    assert!(!plan.swallow);
+
+    // sem Explorer não há Start do Windows para segurar: a tecla passa
+    let plan = plan_win_down(false, true, false, false, false);
+    assert!(!plan.swallow);
+}
+
+#[test]
+fn a_successful_send_clears_the_latch() {
+    assert!(!blocked_after_send(true), "um envio bem-sucedido limpa o latch");
+    assert!(blocked_after_send(false));
 }
 
 #[test]
