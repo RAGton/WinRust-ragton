@@ -221,6 +221,34 @@ pub(super) fn should_swallow_on_recovery(queued: bool, is_modifier: bool) -> boo
     queued && !is_modifier
 }
 
+/// O que a barra faz com a tecla Win quando ela é pressionada.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct WinDownPlan {
+    /// A tecla Win é engolida: sem a máscara, o Start do Windows abriria no release.
+    pub swallow: bool,
+    /// A sonda do `SendInput` é enviada.
+    pub probe: bool,
+}
+
+/// A decisão da tecla Win.
+///
+/// Com o `SendInput` bloqueado (o latch), a sonda é reenviada a cada pressão: é ela que
+/// descobre que o envio voltou a funcionar, e assim que responde bem o latch é limpo e as
+/// combinações Win+tecla recomeçam. Antes a sonda nunca ia com o latch ativo, então o hook
+/// engolia o Win para sempre e só o reinício da barra trazia os atalhos de volta.
+pub(super) fn plan_win_down(
+    fullscreen: bool,
+    blocked: bool,
+    already_down: bool,
+    sys_down: bool,
+    explorer_up: bool,
+) -> WinDownPlan {
+    WinDownPlan {
+        swallow: should_swallow_win_down(blocked, sys_down, explorer_up),
+        probe: super::synth::should_probe_win(fullscreen, blocked, already_down, explorer_up),
+    }
+}
+
 /// Swallow a fresh `Win` down when `SendInput` is blocked and Explorer is running (so stock Start cannot be
 /// masked), unless Windows already considers that `Win` key stuck down (#3152). When Explorer is absent (#3941),
 /// never swallow `Win` so third-party `Win+` shortcuts (e.g. PowerToys `Win+Ctrl+T`) keep seeing the real key.

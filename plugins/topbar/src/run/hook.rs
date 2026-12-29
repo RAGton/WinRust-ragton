@@ -4,12 +4,12 @@ use super::*;
 use super::desktops::lock_pressed;
 use super::hook_match::{
     InjectedAction, chord_needs_masked_release, held_after, is_win_mask_vk, match_touchpad_gesture,
-    should_open_start_on_win_up, should_swallow_win_down, step_injected_gesture, volume_key,
+    plan_win_down, should_open_start_on_win_up, step_injected_gesture, volume_key,
 };
 use super::hook_shortcuts::handle_shortcuts;
 use super::synth::{
-    dispatch_touchpad_gesture, mask_injected_win_release, note_suppress, queue_alt_up, queue_enter_switch, queue_mask,
-    queue_release, remote_win, should_probe_win, track_alt_key, track_win_key,
+    dispatch_touchpad_gesture, mask_injected_win_release, note_suppress, queue_alt_up, queue_enter_switch,
+    queue_probe, queue_release, remote_win, track_alt_key, track_win_key,
 };
 
 /// Win key on its own opens our Start. Runs on its own thread so a busy bar can never stall the system keyboard.
@@ -211,15 +211,21 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                     // a protected game blocks SendInput: then no 0xE8 can keep the stock Start shut, so Win is swallowed
                     // while Explorer is running, unless Windows already holds this Win key stuck down (#3152, #3941)
                     let explorer_up = EXPLORER_UP.load(Relaxed);
-                    if should_probe_win(FULLSCREEN.load(Relaxed), SENDINPUT_BLOCKED.load(Relaxed), already_down, explorer_up) {
-                        let blocked = SENDINPUT_BLOCKED.load(Relaxed);
-                        if should_swallow_win_down(blocked, GetAsyncKeyState(k.vkCode as i32) < 0, explorer_up) {
-                            SWALLOWED_WIN.fetch_or(win_bit, Relaxed);
-                            return 1;
-                        }
-                        if !blocked {
-                            queue_mask(PROBE_TAG);
-                        }
+                    let plan = plan_win_down(
+                        FULLSCREEN.load(Relaxed),
+                        SENDINPUT_BLOCKED.load(Relaxed),
+                        already_down,
+                        GetAsyncKeyState(k.vkCode as i32) < 0,
+                        explorer_up,
+                    );
+                    if plan.probe {
+                        // A sonda ignora o latch: é ela que traz o SendInput de volta - e com ele as
+                        // combinações Win+tecla, que o latch engolia para sempre.
+                        queue_probe();
+                    }
+                    if plan.swallow {
+                        SWALLOWED_WIN.fetch_or(win_bit, Relaxed);
+                        return 1;
                     }
                 } else if SWALLOWED_WIN.fetch_and(!win_bit, Relaxed) & win_bit != 0 {
                     if WIN_ALONE.swap(false, Relaxed) {
